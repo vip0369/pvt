@@ -382,18 +382,43 @@
     }
   }
 
-  function startSession() {
-    authOverlay.classList.add("hidden");
-    setupPresence();
+  function startSession 
+    async function startSession() {
+  // 1. Host ke liye hamesha fixed ID
+  if (myRole === "host") {
+    myId = HOST_ID;
+    localStorage.setItem("chatUserId", myId);
+  } else {
+    // 2. User ke liye pehle localStorage ka myId check karein
+    if (!myId && myName) {
+      const nameKey = normalizeNameKey(myName);
+      const lockSnap = await get(ref(db, `nameKeys/${nameKey}`));
+      if (lockSnap.exists() && lockSnap.val().uid) {
+        myId = lockSnap.val().uid;
+        localStorage.setItem("chatUserId", myId);
+      }
+    }
 
-    if (myRole === "host") {
-      sidebar.classList.add("show");
-      document.getElementById("editNameBtn").classList.add("hidden");
-      listenUsersForHost();
-    } else {
-      listenOwnStatus();
+    // Agar ID phir bhi nahi mili to nayi ID banane ke bajay login overlay kholen
+    if (!myId) {
+      pendingOverlay.classList.add("hidden");
+      authOverlay.classList.remove("hidden");
+      document.getElementById("authMsg").innerText = "Purana account kholne ke liye Naam aur PIN daalein.";
+      return;
     }
   }
+
+  authOverlay.classList.add("hidden");
+  setupPresence();
+
+  if (myRole === "host") {
+    sidebar.classList.add("show");
+    document.getElementById("editNameBtn").classList.add("hidden");
+    listenUsersForHost();
+  } else {
+    listenOwnStatus();
+  }
+}
 
   function listenOwnStatus() {
     onValue(ref(db, `users/${myId}`), (snap) => {
