@@ -301,16 +301,94 @@
     localStorage.setItem("chatName", myName);
     localStorage.setItem("chatNameKey", myNameKey);
 
-    await set(ref(db, `users/${myId}`), {
-      name: myName,
-      nameKey: myNameKey,
-      pin: pin,
-      status: "pending",
+    async function resolveOrCreateUserByName(rawName, pin = "") {
+  const name = String(rawName || "").trim();
+  if (!name) {
+    throw new Error("Name is required.");
+  }
+
+  const nameKey = normalizeNameKey(name);
+  if (!nameKey || nameKey === normalizeNameKey("Vipin")) {
+    throw new Error("This name is not allowed.");
+  }
+
+  const lockRef = ref(db, `nameKeys/${nameKey}`);
+  const lockSnap = await get(lockRef);
+
+  // 1. Name already exists -> reuse existing uid & sync localStorage
+  if (lockSnap.exists() && lockSnap.val()?.uid) {
+    const existingUid = lockSnap.val().uid;
+    const userSnap = await get(ref(db, `users/${existingUid}`));
+    const existingUser = userSnap.exists() ? userSnap.val() : null;
+
+    if (existingUser && existingUser.pin && pin && String(existingUser.pin) !== String(pin)) {
+      throw new Error("Incorrect PIN for this existing user.");
+    }
+
+    myRole = "user";
+    myId = existingUid;
+    myName = existingUser?.name || name;
+    myNameKey = nameKey;
+
+    localStorage.setItem("chatRole", myRole);
+    localStorage.setItem("chat_user_id", myId);
+    localStorage.setItem("chatUserId", myId);
+    localStorage.setItem("chatName", myName);
+    localStorage.setItem("chatNameKey", myNameKey);
+
+    await update(ref(db, `users/${myId}`), {
       online: true,
-      createdAt: Date.now(),
       lastSeen: serverTimestamp()
     });
-    startSession();
+
+    return { uid: myId, created: false, user: existingUser };
+  }
+
+  // 2. Name does not exist -> reserve atomically, then create record once
+  const newUid = "u_" + nameKey;
+  const tx = await runTransaction(lockRef, (current) => {
+    if (current && current.uid) {
+      return; // Abort if another client claimed it concurrently
+    }
+    return { uid: newUid, name, lockedAt: Date.now() };
+  });
+
+  if (!tx.committed) {
+    const retrySnap = await get(lockRef);
+    const racedUid = retrySnap.val()?.uid;
+    if (racedUid) {
+      localStorage.setItem("chat_user_id", racedUid);
+      localStorage.setItem("chatUserId", racedUid);
+      return { uid: racedUid, created: false, user: null };
+    }
+    throw new Error("Could not reserve name.");
+  }
+
+  const newUser = {
+    name,
+    nameKey,
+    pin,
+    status: "pending",
+    online: true,
+    createdAt: Date.now(),
+    lastSeen: serverTimestamp()
+  };
+
+  await set(ref(db, `users/${newUid}`), newUser);
+
+  myRole = "user";
+  myId = newUid;
+  myName = name;
+  myNameKey = nameKey;
+
+  localStorage.setItem("chatRole", myRole);
+  localStorage.setItem("chat_user_id", myId);
+  localStorage.setItem("chatUserId", myId);
+  localStorage.setItem("chatName", myName);
+  localStorage.setItem("chatNameKey", myNameKey);
+
+  return { uid: newUid, created: true, user: newUser };
+}
   };
 
   window.resetAccount = function() {
