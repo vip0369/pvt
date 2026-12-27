@@ -382,22 +382,33 @@
     }
   }
 
-  function startSession 
-    async function startSession() {
-  // 1. Host ke liye hamesha fixed ID
-  if (myRole === "host") {
-    myId = HOST_ID;
-    localStorage.setItem("chatUserId", myId);
-  } else {
-    // 2. User ke liye pehle localStorage ka myId check karein
-    if (!myId && myName) {
-      const nameKey = normalizeNameKey(myName);
-      const lockSnap = await get(ref(db, `nameKeys/${nameKey}`));
-      if (lockSnap.exists() && lockSnap.val().uid) {
-        myId = lockSnap.val().uid;
-        localStorage.setItem("chatUserId", myId);
-      }
-    }
+  async function resumeSessionFromStorage() {
+  const savedUserId =
+    localStorage.getItem("chat_user_id") || localStorage.getItem("chatUserId");
+  const savedRole = localStorage.getItem("chatRole");
+
+  if (!savedUserId) {
+    // No saved ID found — the new session/login flow will run from here
+    return false;
+  }
+
+  // Keep both keys in sync so the rest of the code doesn't mismatch
+  localStorage.setItem("chat_user_id", savedUserId);
+  localStorage.setItem("chatUserId", savedUserId);
+
+  myId = savedUserId;
+  myRole = savedRole || (savedUserId === HOST_ID ? "host" : "user");
+  myName = localStorage.getItem("chatName") || (myRole === "host" ? "Vipin" : myName);
+  myNameKey = localStorage.getItem("chatNameKey") || myNameKey;
+
+  if (typeof startSession === "function") {
+    await startSession();
+  }
+  return true;
+}
+
+// Call this on page load / auto-resume
+resumeSessionFromStorage();
 
     // Agar ID phir bhi nahi mili to nayi ID banane ke bajay login overlay kholen
     if (!myId) {
