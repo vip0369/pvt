@@ -1,7 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <link rel="manifest" href="manifest.json">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vipin Private Chat</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: Arial, sans-serif; }
+    body { background: #d9dbd5; display: flex; justify-content: center; align-items: center; height: 100vh; }
+    .app { width: 100%; max-width: 900px; height: 95vh; background: #efeae2; display: flex; box-shadow: 0 2px 15px rgba(0,0,0,0.25); border-radius: 10px; overflow: hidden; }
+
+    /* Sidebar (Host only) */
+    .sidebar { width: 290px; background: #ffffff; border-right: 1px solid #ddd; display: none; flex-direction: column; }
+    .sidebar.show { display: flex; }
+    .side-header { background: #075e54; color: #fff; padding: 14px; font-weight: bold; display: flex; justify-content: space-between; align-items: center; }
+    .section-title { font-size: 11px; text-transform: uppercase; color: #666; padding: 8px 12px; background: #f5f5f5; border-bottom: 1px solid #eee; }
+    .user-list { flex: 1; overflow-y: auto; }
+    .user-item { padding: 10px 12px; border-bottom: 1px solid #f0f0f0; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .user-item:hover, .user-item.active { background: #ebebeb; }
+    .user-info { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+    .user-name { font-size: 14px; font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .user-status { font-size: 11px; color: #666; }
+    .badge-online { color: #25d366; font-weight: bold; }
+    .req-actions, .user-actions { display: flex; align-items: center; gap: 4px; }
+    .req-actions button, .user-actions button { padding: 4px 7px; font-size: 11px; border: none; border-radius: 4px; cursor: pointer; }
+    .btn-approve { background: #25d366; color: #fff; }
+    .btn-reject, .btn-del { background: #e53935; color: #fff; }
+    .btn-edit { background: #f0f0f0; color: #333; border: 1px solid #ccc; }
+    .btn-edit:hover { background: #e0e0e0; }
+    .btn-del:hover { background: #c62828; }
+
+    /* Chat Area */
+    .chat-panel { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+    .header { background: #075e54; color: #fff; padding: 12px 15px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .header-left { display: flex; flex-direction: column; }
+    .header-title { font-size: 16px; font-weight: bold; }
+    .header-sub { font-size: 11px; opacity: 0.9; }
+    .header-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .btn-sm { background: #128c7e; color: #fff; border: none; padding: 6px 10px; border-radius: 16px; font-size: 12px; cursor: pointer; font-weight: bold; }
+    .btn-sm:hover { background: #0d6f63; }
+    .messages { flex: 1; padding: 15px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+    .msg { max-width: 75%; padding: 8px 12px; border-radius: 8px; font-size: 14px; line-height: 1.4; word-wrap: break-word; position: relative; }
+    .msg a { color: #027eb5; text-decoration: underline; font-weight: bold; word-break: break-all; }
+    .msg.me { align-self: flex-end; background: #dcf8c6; }
+    .msg.other { align-self: flex-start; background: #ffffff; }
+    .msg .sender { font-size: 10px; color: #555; font-weight: bold; margin-bottom: 2px; }
+    .msg .meta { font-size: 10px; color: #667781; text-align: right; margin-top: 3px; }
+    .tick-read { color: #34b7f1; font-weight: bold; }
+    .input-area { display: flex; padding: 10px; background: #f0f0f0; gap: 8px; align-items: center; }
+    input[type="text"] { flex: 1; padding: 10px 15px; border: none; border-radius: 20px; outline: none; font-size: 15px; }
+    .send-btn { background: #075e54; color: #fff; border: none; padding: 10px 18px; border-radius: 20px; cursor: pointer; font-weight: bold; }
+    .send-btn:hover { background: #054c44; }
+
+    /* Login / Pending Overlay */
+    .overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.65); display: flex; justify-content: center; align-items: center; z-index: 10; }
+    .card { background: #fff; padding: 24px; border-radius: 12px; width: 92%; max-width: 380px; text-align: center; box-shadow: 0 5px 25px rgba(0,0,0,0.3); }
+    .card h2 { margin-bottom: 10px; color: #075e54; }
+    .card p { font-size: 13px; color: #555; margin-bottom: 14px; }
+    .card input { width: 100%; padding: 10px 12px; margin-bottom: 10px; border: 1px solid #ccc; border-radius: 8px; font-size: 14px; }
+    .card button { width: 100%; padding: 10px; border: none; border-radius: 8px; background: #075e54; color: #fff; font-weight: bold; cursor: pointer; margin-top: 6px; }
+    .card button.secondary { background: #eee; color: #333; }
+    .hidden { display: none !important; }
+    @media (max-width: 650px) {
+      .app { height: 100vh; border-radius: 0; }
+      .sidebar { width: 160px; }
+    }
+  </style>
+</head>
+<script>
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("./sw.js").catch((err) => {
+        console.error("SW registration failed:", err);
+      });
+    });
+  }
+</script>
+<body>
+
+<!-- Setup / Request Overlay -->
+<div class="overlay" id="authOverlay">
+  <div class="card">
+    <h2>Private Chat</h2>
+    <p id="authMsg">Apna naam likh kar request bhejein. Vipin approve karte hi chat shuru ho jayegi.</p>
+    <input type="text" id="nameInput" placeholder="Apna naam likhein (jaise: Jyoti)" />
+    <input type="password" id="pinInput" class="hidden" placeholder="Host Secret PIN daalein" />
+    <button id="joinBtn" onclick="requestAccess()">Request Access</button>
+    <button id="hostToggleBtn" class="secondary" onclick="toggleHostLogin()">Main Host (Vipin) hoon</button>
+    <button id="hostLoginBtn" class="hidden" onclick="loginAsHost()">Host Login</button>
+  </div>
+</div>
+
+<!-- Pending Approval Overlay -->
+<div class="overlay hidden" id="pendingOverlay">
+  <div class="card">
+    <h2>⏳ Permission Pending</h2>
+    <p>Aapki request <b>Vipin (Host)</b> ko bhej di gayi hai. Jaise hi woh Approve karenge, aapki chat apne aap khul jayegi.</p>
+    <button class="secondary" onclick="resetAccount()">Naam Badlein</button>
+  </div>
+</div>
+
+<div class="app">
+  <!-- Host Sidebar -->
+  <div class="sidebar" id="sidebar">
+    <div class="side-header">
+      <span>Vipin (Host)</span>
+      <button class="btn-sm" onclick="editMyName()">Edit Name</button>
+    </div>
+    <div class="section-title">Pending Requests</div>
+    <div id="pendingList"></div>
+    <div class="section-title">Approved Users</div>
+    <div class="user-list" id="approvedList"></div>
+  </div>
+
+  <!-- Main Chat Panel -->
+  <div class="chat-panel">
+    <div class="header">
+      <div class="header-left">
+        <span class="header-title" id="chatTitle">Private Chat</span>
+        <span class="header-sub" id="chatStatus">Select a chat...</span>
+      </div>
+      <div class="header-actions">
+        <button class="btn-sm" id="editNameBtn" onclick="editMyName()">✏️ Name</button>
+        <button class="btn-sm" onclick="startVideoCall()">📹 Video Call</button>
+        <button class="btn-sm" onclick="enableNotifications()">🔔 Notify</button>
+        <button class="btn-sm" onclick="resetAccount()">Logout</button>
+      </div>
+    </div>
+
+    <div class="messages" id="messages"></div>
+
+    <div class="input-area">
+      <input type="text" id="msgInput" placeholder="Message likhein..." onkeypress="if(event.key==='Enter') sendMessage()" />
+      <button class="send-btn" onclick="sendMessage()">Send</button>
+    </div>
+  </div>
+</div>
+
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
   import {
-    getDatabase, ref, push, set, update, remove, get, runTransaction, onValue, onChildAdded, onChildChanged, onDisconnect, serverTimestamp
+    getDatabase, ref, push, set, update, remove, onValue, onChildAdded, onChildChanged, onDisconnect, serverTimestamp
   } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-database.js";
 
   const firebaseConfig = {
@@ -22,9 +161,8 @@
   const db = getDatabase(app);
 
   let myRole = localStorage.getItem("chatRole");
-  let myId = localStorage.getItem("chatUserId") || localStorage.getItem("chat_user_id");
+  let myId = localStorage.getItem("chatUserId");
   let myName = localStorage.getItem("chatName") || "";
-  let myNameKey = localStorage.getItem("chatNameKey") || "";
   let activeChatUserId = null;
   let activeRoomId = null;
   let sessionStarted = false;
@@ -43,8 +181,9 @@
     return safeText.replace(/(https?:\/\/[^\s]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
   }
 
-  function normalizeNameKey(name) {
-    return String(name || "").trim().toLowerCase().replace(/[.#$[\]/]/g, "_");
+  function makeUserId(name) {
+    const clean = String(name || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "user";
+    return "u_" + clean + "_" + Math.random().toString(36).slice(2, 6);
   }
 
   function formatTime(ts) {
@@ -53,12 +192,11 @@
   }
 
   window.toggleHostLogin = function() {
-    document.getElementById("userLoginBtn").classList.add("hidden");
     document.getElementById("joinBtn").classList.add("hidden");
     document.getElementById("hostToggleBtn").classList.add("hidden");
+    document.getElementById("pinInput").classList.remove("hidden");
     document.getElementById("hostLoginBtn").classList.remove("hidden");
     document.getElementById("nameInput").value = "Vipin";
-    document.getElementById("pinInput").placeholder = "Host Secret PIN daalein";
     document.getElementById("authMsg").innerText = "Host PIN daal kar login karein.";
   };
 
@@ -74,168 +212,39 @@
     myName = name;
     localStorage.setItem("chatRole", myRole);
     localStorage.setItem("chatUserId", myId);
-    localStorage.setItem("chat_user_id", myId);
     localStorage.setItem("chatName", myName);
     await update(ref(db, "meta/host"), { name: myName, online: true, lastSeen: serverTimestamp() });
-    await startSession();
+    startSession();
   };
 
-  window.loginAsUser = async function() {
+  window.requestAccess = async function() {
     const name = document.getElementById("nameInput").value.trim();
-    const pin = document.getElementById("pinInput").value.trim();
-    if (!name || !pin) {
-      alert("Apna naam aur PIN dono daalein!");
+    if (!name) {
+      alert("Pehle apna naam likhein!");
       return;
     }
 
-    const nameKey = normalizeNameKey(name);
-    const snap = await get(ref(db, `nameKeys/${nameKey}`));
-    if (!snap.exists()) {
-      alert(`"${name}" naam se koi account nahi mila. Pehle "Naya Account Banayein" par click karein.`);
-      return;
-    }
-
-    const lockData = snap.val();
-    const userSnap = await get(ref(db, `users/${lockData.uid}`));
-    if (!userSnap.exists()) {
-      alert("Account delete ho chuka hai.");
-      return;
-    }
-
-    const userData = userSnap.val();
-    if (String(userData.pin || "") !== pin) {
-      alert("Galat PIN! Sahi PIN daalein.");
-      return;
-    }
-
+    const uid = makeUserId(name);
     myRole = "user";
-    myId = lockData.uid;
-    myName = userData.name;
-    myNameKey = nameKey;
+    myId = uid;
+    myName = name;
     localStorage.setItem("chatRole", myRole);
     localStorage.setItem("chatUserId", myId);
-    localStorage.setItem("chat_user_id", myId);
     localStorage.setItem("chatName", myName);
-    localStorage.setItem("chatNameKey", myNameKey);
 
-    await update(ref(db, `users/${myId}`), { online: true, lastSeen: serverTimestamp() });
-    await startSession();
-  };
-
-  async function resolveOrCreateUserByName(rawName, pin = "") {
-    const name = String(rawName || "").trim();
-    if (!name) throw new Error("Name is required.");
-
-    const nameKey = normalizeNameKey(name);
-    if (!nameKey || nameKey === normalizeNameKey("Vipin")) {
-      throw new Error("This name is not allowed.");
-    }
-
-    const lockRef = ref(db, `nameKeys/${nameKey}`);
-    const lockSnap = await get(lockRef);
-
-    if (lockSnap.exists() && lockSnap.val()?.uid) {
-      const existingUid = lockSnap.val().uid;
-      const userSnap = await get(ref(db, `users/${existingUid}`));
-      const existingUser = userSnap.exists() ? userSnap.val() : null;
-
-      if (existingUser && existingUser.pin && pin && String(existingUser.pin) !== String(pin)) {
-        throw new Error("Incorrect PIN for this existing user.");
-      }
-
-      myRole = "user";
-      myId = existingUid;
-      myName = existingUser?.name || name;
-      myNameKey = nameKey;
-
-      localStorage.setItem("chatRole", myRole);
-      localStorage.setItem("chat_user_id", myId);
-      localStorage.setItem("chatUserId", myId);
-      localStorage.setItem("chatName", myName);
-      localStorage.setItem("chatNameKey", myNameKey);
-
-      await update(ref(db, `users/${myId}`), { online: true, lastSeen: serverTimestamp() });
-      return { uid: myId, created: false, user: existingUser };
-    }
-
-    const newUid = "u_" + nameKey;
-    const tx = await runTransaction(lockRef, (current) => {
-      if (current && current.uid) return;
-      return { uid: newUid, name, lockedAt: Date.now() };
-    });
-
-    if (!tx.committed) {
-      const retrySnap = await get(lockRef);
-      const racedUid = retrySnap.val()?.uid;
-      if (racedUid) {
-        localStorage.setItem("chat_user_id", racedUid);
-        localStorage.setItem("chatUserId", racedUid);
-        return { uid: racedUid, created: false, user: null };
-      }
-      throw new Error("Could not reserve name.");
-    }
-
-    const newUser = {
+    await set(ref(db, `users/${uid}`), {
       name,
-      nameKey,
-      pin,
       status: "pending",
       online: true,
       createdAt: Date.now(),
       lastSeen: serverTimestamp()
-    };
+    });
 
-    await set(ref(db, `users/${newUid}`), newUser);
-
-    myRole = "user";
-    myId = newUid;
-    myName = name;
-    myNameKey = nameKey;
-
-    localStorage.setItem("chatRole", myRole);
-    localStorage.setItem("chat_user_id", myId);
-    localStorage.setItem("chatUserId", myId);
-    localStorage.setItem("chatName", myName);
-    localStorage.setItem("chatNameKey", myNameKey);
-
-    return { uid: newUid, created: true, user: newUser };
-  }
-
-  window.requestAccess = async function() {
-    const name = document.getElementById("nameInput").value.trim();
-    const pin = document.getElementById("pinInput").value.trim();
-    if (!name || !pin) {
-      alert("Pehle apna naam aur ek PIN (jaise 1234) likhein!");
-      return;
-    }
-
-    const nameKey = normalizeNameKey(name);
-    if (!nameKey || nameKey === normalizeNameKey("Vipin")) {
-      alert("Yeh naam allowed nahi hai.");
-      return;
-    }
-
-    const uid = "u_" + nameKey;
-    const existingUser = await get(ref(db, `users/${uid}`));
-    if (existingUser.exists()) {
-      alert(`"${name}" ka account pehle se hai. "Login (Purana Account)" se PIN daal kar login karein.`);
-      return;
-    }
-
-    try {
-      const result = await resolveOrCreateUserByName(name, pin);
-      if (!result.created) {
-        alert(`"${name}" naam pehle se bana hua hai! Upar "Login (Purana Account)" par click karke apna PIN daalein.`);
-        return;
-      }
-      await startSession();
-    } catch (err) {
-      alert(err.message || "Request bhejne mein error aaya.");
-    }
+    startSession();
   };
 
   window.resetAccount = function() {
-    if (!confirm("Kya aap logout / account change karna chahte hain?")) return;
+    if (!confirm("Kya aap logout / naam change karna chahte hain?")) return;
     localStorage.clear();
     location.reload();
   };
@@ -243,34 +252,14 @@
   window.editMyName = async function() {
     const newName = prompt("Naya naam likhein:", myName);
     if (!newName || !newName.trim()) return;
-    const trimmed = newName.trim();
+    myName = newName.trim();
+    localStorage.setItem("chatName", myName);
 
     if (myRole === "host") {
-      myName = trimmed;
-      localStorage.setItem("chatName", myName);
       await update(ref(db, "meta/host"), { name: myName });
-      alert("Naam update ho gaya: " + myName);
-      return;
+    } else if (myId) {
+      await update(ref(db, `users/${myId}`), { name: myName });
     }
-
-    const newKey = normalizeNameKey(trimmed);
-    if (newKey !== myNameKey) {
-      const tx = await runTransaction(ref(db, `nameKeys/${newKey}`), (current) => {
-        if (current && current.uid && current.uid !== myId) return;
-        return { uid: myId, name: trimmed, lockedAt: Date.now() };
-      });
-      if (!tx.committed) {
-        alert(`"${trimmed}" naam pehle se kisi aur user ke paas hai.`);
-        return;
-      }
-      if (myNameKey) await remove(ref(db, `nameKeys/${myNameKey}`));
-    }
-
-    myName = trimmed;
-    myNameKey = newKey;
-    localStorage.setItem("chatName", myName);
-    localStorage.setItem("chatNameKey", myNameKey);
-    await update(ref(db, `users/${myId}`), { name: myName, nameKey: myNameKey });
     alert("Naam update ho gaya: " + myName);
   };
 
@@ -301,23 +290,12 @@
     }
   }
 
-  async function startSession() {
-    if (!myId) {
-      pendingOverlay.classList.add("hidden");
-      authOverlay.classList.remove("hidden");
-      document.getElementById("authMsg").innerText = "Purana account kholne ke liye Naam aur PIN daalein.";
-      return false;
-    }
-
-    myRole = myRole || (myId === HOST_ID ? "host" : "user");
-    localStorage.setItem("chatRole", myRole);
-    localStorage.setItem("chatUserId", myId);
-    localStorage.setItem("chat_user_id", myId);
-
+  function startSession() {
+    if (!myRole || !myId) return;
     authOverlay.classList.add("hidden");
     setupPresence();
 
-    if (sessionStarted) return true;
+    if (sessionStarted) return;
     sessionStarted = true;
 
     if (myRole === "host") {
@@ -327,23 +305,6 @@
     } else {
       listenOwnStatus();
     }
-    return true;
-  }
-
-  async function resumeSessionFromStorage() {
-    const savedUserId = localStorage.getItem("chat_user_id") || localStorage.getItem("chatUserId");
-    const savedRole = localStorage.getItem("chatRole");
-    if (!savedUserId) return false;
-
-    localStorage.setItem("chat_user_id", savedUserId);
-    localStorage.setItem("chatUserId", savedUserId);
-
-    myId = savedUserId;
-    myRole = savedRole || (savedUserId === HOST_ID ? "host" : "user");
-    myName = localStorage.getItem("chatName") || (myRole === "host" ? "Vipin" : myName);
-    myNameKey = localStorage.getItem("chatNameKey") || myNameKey;
-
-    return await startSession();
   }
 
   function listenOwnStatus() {
@@ -357,15 +318,13 @@
       }
       if (data.name && data.name !== myName) {
         myName = data.name;
-        myNameKey = data.nameKey || normalizeNameKey(myName);
         localStorage.setItem("chatName", myName);
-        localStorage.setItem("chatNameKey", myNameKey);
       }
       if (data.status === "pending") {
         pendingOverlay.classList.remove("hidden");
       } else if (data.status === "approved") {
         pendingOverlay.classList.add("hidden");
-        openRoom(`room_${myId}`, "Vipin (Host)", HOST_ID);
+        openRoom(`room_${myId}`, "Vipin (Host)");
       }
     });
 
@@ -391,7 +350,7 @@
           div.innerHTML = `
             <div class="user-info">
               <span class="user-name">${escapeHTML(u.name)}</span>
-              <span class="user-status">PIN: ${escapeHTML(u.pin || "-")} • Waiting...</span>
+              <span class="user-status">Waiting...</span>
             </div>
             <div class="req-actions">
               <button class="btn-approve" onclick="approveUser('${uid}')">Allow</button>
@@ -405,7 +364,7 @@
             activeChatUserId = uid;
             document.getElementById("chatTitle").innerText = u.name;
             document.getElementById("chatStatus").innerText = u.online ? "🟢 Online" : "⚪ Offline";
-            openRoom(`room_${uid}`, u.name, uid);
+            openRoom(`room_${uid}`, u.name);
           };
           div.innerHTML = `
             <div class="user-info">
@@ -433,31 +392,11 @@
   window.renameUser = async (uid, currentName) => {
     const newName = prompt("Is user ka naya naam likhein:", currentName);
     if (!newName || !newName.trim()) return;
-    const trimmed = newName.trim();
-    const newKey = normalizeNameKey(trimmed);
-
-    const snap = await get(ref(db, `users/${uid}`));
-    const oldKey = (snap.val() && snap.val().nameKey) || normalizeNameKey(currentName);
-
-    if (newKey !== oldKey) {
-      const tx = await runTransaction(ref(db, `nameKeys/${newKey}`), (current) => {
-        if (current && current.uid && current.uid !== uid) return;
-        return { uid, name: trimmed, lockedAt: Date.now() };
-      });
-      if (!tx.committed) {
-        alert(`"${trimmed}" naam pehle se kisi aur user ke paas hai.`);
-        return;
-      }
-      if (oldKey) await remove(ref(db, `nameKeys/${oldKey}`));
-    }
-    await update(ref(db, `users/${uid}`), { name: trimmed, nameKey: newKey });
+    await update(ref(db, `users/${uid}`), { name: newName.trim() });
   };
 
   window.deleteUser = async (uid, currentName) => {
     if (!confirm(`Kya aap "${currentName}" aur uski saari chat delete karna chahte hain?`)) return;
-    const snap = await get(ref(db, `users/${uid}`));
-    const key = (snap.val() && snap.val().nameKey) || normalizeNameKey(currentName);
-    if (key) await remove(ref(db, `nameKeys/${key}`));
     await remove(ref(db, `users/${uid}`));
     await remove(ref(db, `chats/room_${uid}`));
     if (activeChatUserId === uid) {
@@ -469,7 +408,7 @@
     }
   };
 
-  function openRoom(roomId, title, peerId) {
+  function openRoom(roomId, title) {
     if (activeRoomId === roomId) return;
     activeRoomId = roomId;
     msgContainer.innerHTML = "";
@@ -558,5 +497,9 @@
     window.open(callUrl, "_blank");
   };
 
-  resumeSessionFromStorage();
+  if (myRole && myId) {
+    startSession();
+  }
 </script>
+</body>
+</html>
