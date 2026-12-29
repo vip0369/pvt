@@ -162,11 +162,12 @@
   const db = getDatabase(app);
 
   let myRole = localStorage.getItem("chatRole");
-  let myId = localStorage.getItem("chatUserId");
+  let myId = localStorage.getItem("chatUserId") || localStorage.getItem("chat_user_id");
   let myName = localStorage.getItem("chatName") || "";
   let myNameKey = localStorage.getItem("chatNameKey") || "";
   let activeChatUserId = null;
   let activeRoomId = null;
+  let sessionStarted = false;
 
   const authOverlay = document.getElementById("authOverlay");
   const pendingOverlay = document.getElementById("pendingOverlay");
@@ -213,9 +214,10 @@
     myName = name;
     localStorage.setItem("chatRole", myRole);
     localStorage.setItem("chatUserId", myId);
+    localStorage.setItem("chat_user_id", myId);
     localStorage.setItem("chatName", myName);
     await update(ref(db, "meta/host"), { name: myName, online: true, lastSeen: serverTimestamp() });
-    startSession();
+    await startSession();
   };
 
   window.loginAsUser = async function() {
@@ -252,11 +254,100 @@
     myNameKey = nameKey;
     localStorage.setItem("chatRole", myRole);
     localStorage.setItem("chatUserId", myId);
+    localStorage.setItem("chat_user_id", myId);
     localStorage.setItem("chatName", myName);
     localStorage.setItem("chatNameKey", myNameKey);
 
-    startSession();
+    await update(ref(db, `users/${myId}`), { online: true, lastSeen: serverTimestamp() });
+    await startSession();
   };
+
+  async function resolveOrCreateUserByName(rawName, pin = "") {
+    const name = String(rawName || "").trim();
+    if (!name) {
+      throw new Error("Name is required.");
+    }
+
+    const nameKey = normalizeNameKey(name);
+    if (!nameKey || nameKey === normalizeNameKey("Vipin")) {
+      throw new Error("This name is not allowed.");
+    }
+
+    const lockRef = ref(db, `nameKeys/${nameKey}`);
+    const lockSnap = await get(lockRef);
+
+    if (lockSnap.exists() && lockSnap.val()?.uid) {
+      const existingUid = lockSnap.val().uid;
+      const userSnap = await get(ref(db, `users/${existingUid}`));
+      const existingUser = userSnap.exists() ? userSnap.val() : null;
+
+      if (existingUser && existingUser.pin && pin && String(existingUser.pin) !== String(pin)) {
+        throw new Error("Incorrect PIN for this existing user.");
+      }
+
+      myRole = "user";
+      myId = existingUid;
+      myName = existingUser?.name || name;
+      myNameKey = nameKey;
+
+      localStorage.setItem("chatRole", myRole);
+      localStorage.setItem("chat_user_id", myId);
+      localStorage.setItem("chatUserId", myId);
+      localStorage.setItem("chatName", myName);
+      localStorage.setItem("chatNameKey", myNameKey);
+
+      await update(ref(db, `users/${myId}`), {
+        online: true,
+        lastSeen: serverTimestamp()
+      });
+
+      return { uid: myId, created: false, user: existingUser };
+    }
+
+    const newUid = "u_" + nameKey;
+    const tx = await runTransaction(lockRef, (current) => {
+      if (current && current.uid) {
+        return;
+      }
+      return { uid: newUid, name, lockedAt: Date.now() };
+    });
+
+    if (!tx.committed) {
+      const retrySnap = await get(lockRef);
+      const racedUid = retrySnap.val()?.uid;
+      if (racedUid) {
+        localStorage.setItem("chat_user_id", racedUid);
+        localStorage.setItem("chatUserId", racedUid);
+        return { uid: racedUid, created: false, user: null };
+      }
+      throw new Error("Could not reserve name.");
+    }
+
+    const newUser = {
+      name,
+      nameKey,
+      pin,
+      status: "pending",
+      online: true,
+      createdAt: Date.now(),
+      lastSeen: serverTimestamp()
+    };
+
+    await set(ref(db, `users/${newUid}`), newUser);
+
+    myRole = "user";
+    myId = newUid;
+    myName = name;
+    myNameKey = nameKey;
+
+    localStorage.setItem("chatRole", myRole);
+    localStorage.setItem("chat_user_id", myId);
+    localStorage.setItem("chatUserId", myId);
+    localStorage.setItem("chatName", myName);
+    localStorage.setItem("chatNameKey", myNameKey);
+
+    return { uid: newUid, created: true, user: newUser };
+  }
 
   window.requestAccess = async function() {
     const name = document.getElementById("nameInput").value.trim();
@@ -279,116 +370,16 @@
       return;
     }
 
-    const lockRef = ref(db, `nameKeys/${nameKey}`);
-    const tx = await runTransaction(lockRef, (current) => {
-      if (current && current.uid) {
+    try {
+      const result = await resolveOrCreateUserByName(name, pin);
+      if (!result.created) {
+        alert(`"${name}" naam pehle se bana hua hai! Upar "Login (Purana Account)" par click karke apna PIN daalein.`);
         return;
       }
-      return { uid, name, lockedAt: Date.now() };
-    });
-
-    if (!tx.committed) {
-      alert(`"${name}" naam pehle se bana hua hai! Upar "Login (Purana Account)" par click karke apna PIN daalein.`);
-      return;
+      await startSession();
+    } catch (err) {
+      alert(err.message || "Request bhejne mein error aaya.");
     }
-
-    myRole = "user";
-    myId = uid;
-    myName = name;
-    myNameKey = nameKey;
-    localStorage.setItem("chatRole", myRole);
-    localStorage.setItem("chatUserId", myId);
-    localStorage.setItem("chatName", myName);
-    localStorage.setItem("chatNameKey", myNameKey);
-
-    async function resolveOrCreateUserByName(rawName, pin = "") {
-  const name = String(rawName || "").trim();
-  if (!name) {
-    throw new Error("Name is required.");
-  }
-
-  const nameKey = normalizeNameKey(name);
-  if (!nameKey || nameKey === normalizeNameKey("Vipin")) {
-    throw new Error("This name is not allowed.");
-  }
-
-  const lockRef = ref(db, `nameKeys/${nameKey}`);
-  const lockSnap = await get(lockRef);
-
-  // 1. Name already exists -> reuse existing uid & sync localStorage
-  if (lockSnap.exists() && lockSnap.val()?.uid) {
-    const existingUid = lockSnap.val().uid;
-    const userSnap = await get(ref(db, `users/${existingUid}`));
-    const existingUser = userSnap.exists() ? userSnap.val() : null;
-
-    if (existingUser && existingUser.pin && pin && String(existingUser.pin) !== String(pin)) {
-      throw new Error("Incorrect PIN for this existing user.");
-    }
-
-    myRole = "user";
-    myId = existingUid;
-    myName = existingUser?.name || name;
-    myNameKey = nameKey;
-
-    localStorage.setItem("chatRole", myRole);
-    localStorage.setItem("chat_user_id", myId);
-    localStorage.setItem("chatUserId", myId);
-    localStorage.setItem("chatName", myName);
-    localStorage.setItem("chatNameKey", myNameKey);
-
-    await update(ref(db, `users/${myId}`), {
-      online: true,
-      lastSeen: serverTimestamp()
-    });
-
-    return { uid: myId, created: false, user: existingUser };
-  }
-
-  // 2. Name does not exist -> reserve atomically, then create record once
-  const newUid = "u_" + nameKey;
-  const tx = await runTransaction(lockRef, (current) => {
-    if (current && current.uid) {
-      return; // Abort if another client claimed it concurrently
-    }
-    return { uid: newUid, name, lockedAt: Date.now() };
-  });
-
-  if (!tx.committed) {
-    const retrySnap = await get(lockRef);
-    const racedUid = retrySnap.val()?.uid;
-    if (racedUid) {
-      localStorage.setItem("chat_user_id", racedUid);
-      localStorage.setItem("chatUserId", racedUid);
-      return { uid: racedUid, created: false, user: null };
-    }
-    throw new Error("Could not reserve name.");
-  }
-
-  const newUser = {
-    name,
-    nameKey,
-    pin,
-    status: "pending",
-    online: true,
-    createdAt: Date.now(),
-    lastSeen: serverTimestamp()
-  };
-
-  await set(ref(db, `users/${newUid}`), newUser);
-
-  myRole = "user";
-  myId = newUid;
-  myName = name;
-  myNameKey = nameKey;
-
-  localStorage.setItem("chatRole", myRole);
-  localStorage.setItem("chat_user_id", myId);
-  localStorage.setItem("chatUserId", myId);
-  localStorage.setItem("chatName", myName);
-  localStorage.setItem("chatNameKey", myNameKey);
-
-  return { uid: newUid, created: true, user: newUser };
-}
   };
 
   window.resetAccount = function() {
@@ -453,61 +444,60 @@
       const r = ref(db, "meta/host");
       update(r, { online: true, name: myName, lastSeen: serverTimestamp() });
       onDisconnect(r).update({ online: false, lastSeen: serverTimestamp() });
-    } else {
+    } else if (myId) {
       const r = ref(db, `users/${myId}`);
       update(r, { online: true, lastSeen: serverTimestamp() });
       onDisconnect(r).update({ online: false, lastSeen: serverTimestamp() });
     }
   }
 
-  async function resumeSessionFromStorage() {
-  const savedUserId =
-    localStorage.getItem("chat_user_id") || localStorage.getItem("chatUserId");
-  const savedRole = localStorage.getItem("chatRole");
-
-  if (!savedUserId) {
-    // No saved ID found — the new session/login flow will run from here
-    return false;
-  }
-
-  // Keep both keys in sync so the rest of the code doesn't mismatch
-  localStorage.setItem("chat_user_id", savedUserId);
-  localStorage.setItem("chatUserId", savedUserId);
-
-  myId = savedUserId;
-  myRole = savedRole || (savedUserId === HOST_ID ? "host" : "user");
-  myName = localStorage.getItem("chatName") || (myRole === "host" ? "Vipin" : myName);
-  myNameKey = localStorage.getItem("chatNameKey") || myNameKey;
-
-  if (typeof startSession === "function") {
-    await startSession();
-  }
-    { return true; }
-}
-
-// Call this on page load / auto-resume
-resumeSessionFromStorage();
-
-    // Agar ID phir bhi nahi mili to nayi ID banane ke bajay login overlay kholen
+  async function startSession() {
     if (!myId) {
       pendingOverlay.classList.add("hidden");
       authOverlay.classList.remove("hidden");
       document.getElementById("authMsg").innerText = "Purana account kholne ke liye Naam aur PIN daalein.";
-      return;
+      return false;
     }
+
+    myRole = myRole || (myId === HOST_ID ? "host" : "user");
+    localStorage.setItem("chatRole", myRole);
+    localStorage.setItem("chatUserId", myId);
+    localStorage.setItem("chat_user_id", myId);
+
+    authOverlay.classList.add("hidden");
+    setupPresence();
+
+    if (sessionStarted) return true;
+    sessionStarted = true;
+
+    if (myRole === "host") {
+      sidebar.classList.add("show");
+      document.getElementById("editNameBtn").classList.add("hidden");
+      listenUsersForHost();
+    } else {
+      listenOwnStatus();
+    }
+    return true;
   }
 
-  authOverlay.classList.add("hidden");
-  setupPresence();
+  async function resumeSessionFromStorage() {
+    const savedUserId = localStorage.getItem("chat_user_id") || localStorage.getItem("chatUserId");
+    const savedRole = localStorage.getItem("chatRole");
 
-  if (myRole === "host") {
-    sidebar.classList.add("show");
-    document.getElementById("editNameBtn").classList.add("hidden");
-    listenUsersForHost();
-  } else {
-    listenOwnStatus();
+    if (!savedUserId) {
+      return false;
+    }
+
+    localStorage.setItem("chat_user_id", savedUserId);
+    localStorage.setItem("chatUserId", savedUserId);
+
+    myId = savedUserId;
+    myRole = savedRole || (savedUserId === HOST_ID ? "host" : "user");
+    myName = localStorage.getItem("chatName") || (myRole === "host" ? "Vipin" : myName);
+    myNameKey = localStorage.getItem("chatNameKey") || myNameKey;
+
+    return await startSession();
   }
-}
 
   function listenOwnStatus() {
     onValue(ref(db, `users/${myId}`), (snap) => {
@@ -721,9 +711,7 @@ resumeSessionFromStorage();
     window.open(callUrl, "_blank");
   };
 
-  if (myRole && myId) {
-    startSession();
-  }
+  resumeSessionFromStorage();
 </script>
 </body>
 </html>
